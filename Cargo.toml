@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app-ui",
+    "crates/core-engine",
+    "crates/provider-ytm",
+    "crates/provider-subsonic",
+    "crates/provider-local",
+    "crates/dsp-audio",
+    "crates/ai-recommender",
+    "crates/storage-sync",
+]
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tracing = "0.1"
+async-trait = "0.1"

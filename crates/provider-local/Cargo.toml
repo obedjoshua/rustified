@@ -1,0 +1,12 @@
+[package]
+name = "provider-local"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+core-engine = { path = "../core-engine" }
+symphonia = { version = "0.5", features = ["all"] }
+walkdir = "2.5"
+anyhow.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
