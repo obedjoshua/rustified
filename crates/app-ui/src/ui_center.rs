@@ -198,8 +198,14 @@ pub fn render_center(app: &PulseDeckApp, cx: &mut Context<PulseDeckApp>) -> impl
         NavTab::Downloads => ("Offline Downloads", "Available anywhere without a connection"),
     };
 
+    let page_t = app.page_transition();
+    let dir = if (app.active_tab as u8) >= (app.prev_tab as u8) { 1.0 } else { -1.0 };
+    let slide_px = dir * 10.0 * (1.0 - page_t);
+    let page_opacity = (0.15 + 0.85 * page_t).clamp(0.0, 1.0);
+
     div()
         .flex_1()
+        .min_w_0()
         .h_full()
         .p(px(22.))
         .flex()
@@ -286,8 +292,17 @@ pub fn render_center(app: &PulseDeckApp, cx: &mut Context<PulseDeckApp>) -> impl
         })
         .child(
             div()
-                .p(px(22.))
-                .rounded(px(24.))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .mt(px(slide_px))
+                .opacity(page_opacity)
+                .child(
+                    div()
+                        .p(px(22.))
+                        .rounded(px(24.))
                 .bg(C::SURFACE_CONTAINER)
                 .flex()
                 .items_center()
@@ -408,5 +423,6 @@ pub fn render_center(app: &PulseDeckApp, cx: &mut Context<PulseDeckApp>) -> impl
                         .enumerate()
                         .map(move |(idx, track)| render_track_row(app, self_entity.clone(), idx, track))
                 }),
+        )
         )
 }

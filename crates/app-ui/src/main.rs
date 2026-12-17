@@ -92,9 +92,15 @@ impl ButtonSpring {
         if elapsed >= duration {
             return target;
         }
+        let duration = 0.36;
+        if elapsed >= duration {
+            return target;
+        }
         let t = (elapsed / duration).clamp(0.0, 1.0);
-        let spring = 1.0 - (-5.4 * t).exp() * (9.8 * t).cos();
-        self.from_value + (target - self.from_value) * spring
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let bounce = (t * std::f32::consts::PI).sin() * (1.0 - t).powi(2) * 0.06;
+        let prog = (eased + bounce).clamp(0.0, 1.0);
+        self.from_value + (target - self.from_value) * prog
     }
 
     pub fn is_animating(&self) -> bool {
@@ -114,8 +120,17 @@ pub struct PulseDeckApp {
     pub active_tab: NavTab,
     pub prev_tab: NavTab,
     pub tab_changed_at: Instant,
+    pub tab_switch_at: HashMap<&'static str, Instant>,
     pub active_chip: FilterChip,
     pub drawer_mode: DrawerMode,
+    pub floating_player_open: bool,
+    pub float_pos: Point<Pixels>,
+    pub float_dragging: bool,
+    pub float_last_pos: Option<Point<Pixels>>,
+pub float_size: Size<Pixels>,
+pub float_resizing: bool,
+    pub prev_drawer_mode: DrawerMode,
+    pub drawer_mode_changed_at: Instant,
     pub drawer_open: bool,
     pub is_playing: bool,
     pub shuffle_on: bool,
@@ -126,6 +141,8 @@ pub struct PulseDeckApp {
     pub volume_expand_at: Instant,
     pub started_at: Instant,
     pub play_state_at: Instant,
+    pub shape_idx: usize,
+    pub shape_changed_at: Instant,
     pub springs: HashMap<&'static str, ButtonSpring>,
     provider: LocalVaultProvider,
 }
@@ -211,8 +228,17 @@ impl PulseDeckApp {
             active_tab: NavTab::Home,
             prev_tab: NavTab::Home,
             tab_changed_at: Instant::now() - Duration::from_secs(5),
+            tab_switch_at: HashMap::new(),
             active_chip: FilterChip::All,
             drawer_mode: DrawerMode::Lyrics,
+            floating_player_open: false,
+            float_pos: point(px(268.0), px(24.0)),
+            float_dragging: false,
+            float_last_pos: None,
+float_size: size(px(460.0), px(520.0)),
+float_resizing: false,
+            prev_drawer_mode: DrawerMode::Lyrics,
+            drawer_mode_changed_at: Instant::now() - Duration::from_secs(5),
             drawer_open: true,
             is_playing: false,
             shuffle_on: false,
@@ -223,6 +249,8 @@ impl PulseDeckApp {
             volume_expand_at: Instant::now() - Duration::from_secs(5),
             started_at: Instant::now(),
             play_state_at: Instant::now() - Duration::from_secs(5),
+            shape_idx: 0,
+            shape_changed_at: Instant::now() - Duration::from_secs(5),
             springs: HashMap::new(),
             provider,
         }
@@ -263,17 +291,82 @@ impl PulseDeckApp {
     }
 
     pub fn any_spring_active(&self) -> bool {
-        self.play_state_at.elapsed().as_secs_f32() < 0.85
-            || self.tab_changed_at.elapsed().as_secs_f32() < 0.65
+        self.is_playing || self.play_state_at.elapsed().as_secs_f32() < 1.25 || self.shape_changed_at.elapsed().as_secs_f32() < 0.70
+            || self.tab_changed_at.elapsed().as_secs_f32() < 0.75 || self.tab_switch_at.values().any(|t| t.elapsed().as_secs_f32() < 0.46)
             || self.volume_expand_at.elapsed().as_secs_f32() < 0.65
             || self.springs.values().any(|s| s.is_animating())
     }
 
-    pub fn select_tab(&mut self, tab: NavTab) {
+    pub fn page_transition(&self) -> f32 {
+        let elapsed = self.tab_changed_at.elapsed().as_secs_f32();
+        let delay = 0.14;
+        let duration = 0.36;
+        if elapsed <= delay {
+            0.0
+        } else if elapsed >= delay + duration {
+            1.0
+        } else {
+            let t = ((elapsed - delay) / duration).clamp(0.0, 1.0);
+            1.0 - (1.0 - t).powi(3)
+        }
+    }
+
+    pub fn select_tab_with_key(&mut self, tab: NavTab, key: &'static str) {
         if self.active_tab != tab {
             self.prev_tab = self.active_tab;
             self.active_tab = tab;
             self.tab_changed_at = Instant::now();
+            self.tab_switch_at.insert(key, Instant::now());
+        }
+    }
+
+    pub fn select_tab(&mut self, tab: NavTab) {
+        self.select_tab_with_key(tab, match tab {
+            NavTab::Home => "Home",
+            NavTab::Explore => "Explore",
+            NavTab::LocalVault => "Library",
+            NavTab::AiRadio => "Mixes",
+            NavTab::Downloads => "Downloads",
+        });
+    }
+
+    pub fn tab_anim_progress(&self, key: &str) -> f32 {
+        let Some(at) = self.tab_switch_at.get(key) else {
+            return 1.0;
+        };
+        let elapsed = at.elapsed().as_secs_f32();
+        let duration = 0.92;
+        if elapsed >= duration {
+            1.0
+        } else {
+            let t = (elapsed / duration).clamp(0.0, 1.0);
+            // Slow, silky ease-in-out / quintic curve with minimal settle
+            let smooth = if t < 0.5 {
+                16.0 * t.powi(5)
+            } else {
+                1.0 - (-2.0 * t + 2.0).powi(5) / 2.0
+            };
+            let settle = (t * std::f32::consts::PI).sin() * (1.0 - t).powi(3) * 0.015;
+            (smooth + settle).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn set_drawer_mode_swipe(&mut self, mode: DrawerMode) {
+        if self.drawer_mode != mode {
+            self.prev_drawer_mode = self.drawer_mode;
+            self.drawer_mode = mode;
+            self.drawer_mode_changed_at = Instant::now();
+        }
+    }
+
+    pub fn drawer_swipe_progress(&self) -> f32 {
+        let elapsed = self.drawer_mode_changed_at.elapsed().as_secs_f32();
+        let duration = 0.36;
+        if elapsed >= duration {
+            1.0
+        } else {
+            let t = (elapsed / duration).clamp(0.0, 1.0);
+            1.0 - (1.0 - t).powi(3)
         }
     }
 
@@ -282,7 +375,7 @@ impl PulseDeckApp {
             self.drawer_open = false;
         } else {
             self.drawer_open = true;
-            self.drawer_mode = mode;
+            self.set_drawer_mode_swipe(mode);
         }
     }
 
@@ -338,6 +431,37 @@ impl PulseDeckApp {
         all
     }
 
+    pub fn cycle_m3_shape(&mut self) {
+        // Pseudo-random next shape index (never repeats immediately)
+        let nanos = self.started_at.elapsed().subsec_nanos() as usize;
+        let step = 1 + (nanos % 5);
+        self.shape_idx = (self.shape_idx + step) % 6;
+        self.shape_changed_at = Instant::now();
+    }
+
+    /// Slow, smooth morph into the random M3 shape and back on a gentle sine-in-out cycle while playing
+    pub fn shape_morph_progress(&self) -> f32 {
+        let elapsed = self.play_state_at.elapsed().as_secs_f32();
+        // Slow, smooth 1.1s transition into shape when playing, and back to rounded square when paused
+        let duration = 1.10;
+        let p = if elapsed >= duration {
+            1.0
+        } else {
+            let t = (elapsed / duration).clamp(0.0, 1.0);
+            // Smooth quintic ease-in-out
+            if t < 0.5 {
+                16.0 * t.powi(5)
+            } else {
+                1.0 - (-2.0 * t + 2.0).powi(5) / 2.0
+            }
+        };
+        if self.is_playing {
+            p
+        } else {
+            1.0 - p
+        }
+    }
+
     pub fn toggle_play(&mut self) {
         if self.now_playing.is_none() {
             if let Some(first) = self.all_playable_tracks().into_iter().next() {
@@ -347,6 +471,9 @@ impl PulseDeckApp {
         }
         self.is_playing = !self.is_playing;
         self.play_state_at = Instant::now();
+        if self.is_playing {
+            self.cycle_m3_shape();
+        }
         if let Some(engine) = self.audio.as_ref() {
             engine.set_paused(!self.is_playing);
         }
@@ -408,6 +535,7 @@ impl PulseDeckApp {
                 self.now_playing = Some(track);
                 self.is_playing = true;
                 self.play_state_at = Instant::now();
+                self.cycle_m3_shape();
             }
         }
     }
@@ -463,6 +591,45 @@ impl Render for PulseDeckApp {
             .flex()
             .flex_col()
             .font_family("Google Sans Flex")
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.float_dragging || this.float_resizing {
+                    if let Some(last) = this.float_last_pos {
+                        let dx = ev.position.x - last.x;
+                        let dy = ev.position.y - last.y;
+                        this.float_pos.x = (this.float_pos.x + dx).clamp(px(16.0), px(920.0));
+                        this.float_pos.y = (this.float_pos.y + dy).clamp(px(16.0), px(420.0));
+                        cx.notify();
+                    }
+                    this.float_last_pos = Some(ev.position);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    let mut changed = false;
+                    if this.float_dragging || this.float_resizing {
+                        this.float_dragging = false;
+                        this.float_resizing = false;
+                        this.float_last_pos = None;
+                        changed = true;
+                    }
+                    let keys: Vec<&'static str> = this
+.springs
+.iter()
+.filter(|(_, s)| s.pressed)
+.map(|(k, _)| *k)
+.collect();
+if !keys.is_empty() {
+for k in keys {
+this.release_btn(k);
+}
+changed = true;
+}
+if changed {
+cx.notify();
+}
+}),
+)
             .bg(C::SURFACE)
             .on_mouse_up(
                 MouseButton::Left,
@@ -483,6 +650,7 @@ impl Render for PulseDeckApp {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .w_full()
                     .flex()
@@ -491,6 +659,9 @@ impl Render for PulseDeckApp {
                     .child(ui_center::render_center(self, cx))
                     .when(self.drawer_open, |el| {
                         el.child(ui_drawer::render_right_panel(self, cx))
+                    })
+                    .when(self.floating_player_open, |el| {
+                        el.child(ui_drawer::render_floating_player(self, cx))
                     }),
             )
             .child(ui_player_bar::render_player_bar(self, cx))

@@ -516,7 +516,7 @@ pub fn render_player_bar(app: &PulseDeckApp, cx: &mut Context<PulseDeckApp>) -> 
                             cx.notify();
                         }))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.drawer_open = !this.drawer_open;
+                            this.floating_player_open = !this.floating_player_open;
                             this.release_btn("mini-pip");
                             cx.notify();
                         }))
